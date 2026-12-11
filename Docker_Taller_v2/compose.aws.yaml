@@ -1,0 +1,21 @@
+# Taller mecánico · ampliación de Compose para la EC2: registros en CloudWatch Logs
+#
+#   docker compose -f compose.yaml -f compose.aws.yaml up -d
+#
+# Envía la salida del contenedor (incluidas las líneas JSON con los códigos
+# OK/INF/FIN/INC) al grupo de registros de CloudWatch. Con un filtro de métricas
+# sobre { $.codigo = "INC-01" } se puede crear la alarma de pérdida de conexión con RDS.
+#
+# Requisito: la EC2 necesita un rol de IAM con logs:CreateLogGroup,
+# logs:CreateLogStream y logs:PutLogEvents. «docker logs taller-app» sigue funcionando.
+
+services:
+  app:
+    logging: !override
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION:-eu-north-1}
+        awslogs-group: ${AWS_LOG_GROUP:-/taller/app}
+        awslogs-create-group: "true"
+        awslogs-stream: taller-app
+        mode: non-blocking

@@ -1,0 +1,89 @@
+# Taller mecánico · Compose (v2)
+#
+# Toda la configuración sale del archivo .env (genéralo con configurar.py; hay
+# un ejemplo sin secretos en .env.example). Cambiar de entorno = cambiar el .env.
+#
+#   LOCAL (con PostgreSQL 18 de desarrollo en un contenedor):
+#     python3 configurar.py local
+#     docker compose --profile local build
+#     docker compose --profile local run --rm app python inicializar.py
+#     docker compose --profile local up -d
+#     docker compose --profile local run --rm app python comprobar.py
+#
+#   AWS (en la EC2; la base es RDS privado, solo se levanta la app):
+#     docker compose build
+#     docker compose run --rm app python inicializar.py      # migra la base v1 → v2
+#     docker compose up -d
+#     (con registros en CloudWatch: docker compose -f compose.yaml -f compose.aws.yaml up -d)
+#
+# Requiere Docker Compose v2.24 o superior.
+
+name: taller
+
+services:
+  app:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-2.0.0}
+    image: taller-app:${APP_VERSION:-2.0.0}
+    container_name: taller-app        # nombre fijo: fácil de localizar con «docker ps»
+    restart: unless-stopped
+    init: true                        # reenvía bien las señales de parada
+    # Único puerto publicado: la web. PostgreSQL no se publica nunca.
+    ports:
+      - "${APP_PORT:-8501}:8501"
+    # Solo lo que necesita la app (la credencial de administrador NO llega aquí)
+    environment:
+      DB_HOST: ${DB_HOST:?Falta DB_HOST en .env (ejecuta python3 configurar.py)}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:?Falta DB_NAME en .env}
+      DB_USER: ${DB_USER:?Falta DB_USER en .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Falta DB_PASSWORD en .env}
+      DB_SSLMODE: ${DB_SSLMODE:-verify-full}
+      DB_SSLROOTCERT: ${DB_SSLROOTCERT:-}
+      TZ: Europe/Madrid
+    volumes:
+      - ./certs:/app/certs:ro         # certificado de la CA de RDS, fuera de la imagen
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false               # en AWS no existe el servicio db
+    # Seguridad: sin privilegios extra ni capacidades del kernel
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+        tag: "taller-app"
+
+  # Base de datos de DESARROLLO (misma versión que RDS). Solo con --profile local.
+  db:
+    image: postgres:18-alpine
+    container_name: taller-db-local
+    profiles: ["local"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:-taller}
+      POSTGRES_USER: ${DB_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:-}
+      TZ: Europe/Madrid
+    volumes:
+      - datos_pg18:/var/lib/postgresql   # en PostgreSQL 18 los datos van aquí
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  datos_pg18:
